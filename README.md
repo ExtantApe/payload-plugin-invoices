@@ -1,18 +1,33 @@
-# payload-plugin-invoices
+# @extantape/payload-plugin-invoices
 
-Invoices for Payload: a plugin for creating and keeping invoices in a Payload site. Not built yet.
+Invoices for Payload ecommerce stores. This version adds the invoice and counter collections, their options and their access rules. Issuing invoices, credit notes and PDF downloads are not built yet.
 
-**Status:** empty scaffold. There is no plugin code and nothing is on npm.
+**Status:** early. Nothing is published to npm yet.
 
-## Commands
+## Installation
 
-```sh
-npm ci
-npm run typecheck
-npm test
-npm run build
+Install `@extantape/payload-plugin-invoices` in a Payload 3.94.2+ project. Register the plugin after the ecommerce plugin or collection that provides orders.
+
+```ts
+import { invoicesPlugin } from '@extantape/payload-plugin-invoices'
+
+const plugin = invoicesPlugin({
+  readAccess: ({ req }) =>
+    req.user ? { 'buyer.email': { equals: req.user.email } } : false,
+})
+// Add plugin to the Payload config's plugins array.
 ```
 
-## License
+Both `createAccess` and `readAccess` default to denying everyone. Grant direct create access only to callers trusted to supply a complete financial document. For customer downloads, choose a read rule appropriate to your store's identity model.
 
-MIT, Copyright (c) 2026 EXTANT APE.
+## Configuration
+
+| Option | Default |
+| --- | --- |
+| ordersSlug, invoicesSlug, countersSlug | orders, invoices, invoice-counters |
+| refundsSlug | Empty string. A configured and installed refunds collection enables a relationship. Otherwise the refund identifier is text. |
+| createAccess, readAccess | Deny |
+
+## Development
+
+Run `npm run typecheck`, `npm test` and `npm run build` with the Node version specified in package.json. MIT © EXTANT APE.
