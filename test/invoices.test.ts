@@ -26,6 +26,7 @@ const collections = [orders, named('catalog', [{ name: 'title', type: 'text' }, 
   named('payments', [{ name: 'billingAddress', type: 'json' }]),
   named('returns', [{ name: 'order', type: 'relationship', relationTo: 'purchases' }]),
   { ...named('accounts'), auth: true }]
+const installDefaultAccess = invoicesPlugin({ ordersSlug: 'purchases' })
 const install = invoicesPlugin({ ordersSlug: 'purchases', invoicesSlug: 'bills', countersSlug: 'serials',
   customersSlug: 'accounts', productsSlug: 'catalog', variantsSlug: 'sizes', transactionsSlug: 'payments',
   refundsSlug: 'returns', seller: { name: 'Kiln Works' }, taxRate: 20, footer: 'Made by hand',
@@ -48,7 +49,8 @@ it('installs only after orders and preserves the input config', () => {
   expect(invoice.fields).toContainEqual(expect.objectContaining({ name: 'refund', type: 'text' }))
   function check(fields: Field[]) {
     for (const field of fields) {
-      expect('access' in field && field.access?.update?.(inputs)).toBe(false)
+      const access = 'access' in field ? field.access : undefined
+      expect(access && 'update' in access && access.update?.(inputs)).toBe(false)
       if ('fields' in field) check(field.fields)
     }
   }
@@ -65,7 +67,8 @@ describe('issuing against a Mongo replica set', () => {
     db = await MongoMemoryReplSet.create({ replSet: { count: 1 } })
     payload = await getPayload({ config: buildConfig({ secret: 'local-invoice-fixture-secret', admin: { user: 'accounts' },
       db: mongooseAdapter({ url: db.getUri('shop') }), collections,
-      plugins: [install], typescript: { autoGenerate: false } }) })
+      // The last installation supplies the runtime options for calls without overrides.
+      plugins: [installDefaultAccess, install], typescript: { autoGenerate: false } }) })
     const models = (payload.db as unknown as {
       collections: Record<string, {
         createCollection: () => Promise<unknown>
@@ -86,9 +89,9 @@ describe('issuing against a Mongo replica set', () => {
     const bill = await issueInvoice(payload, { order: (await purchase()).id, config })
     const req = await createLocalReq({}, payload)
     req.user = { ...account, collection: 'accounts' } as NonNullable<typeof req.user>
-    await expect(payload.findByID({ collection: 'invoices', id: bill.id, req, overrideAccess: false })).rejects.toThrow()
-    await expect(payload.create({ collection: 'invoices', req, overrideAccess: false,
-      data: { ...bill, number: 'MANUAL' } })).rejects.toThrow()
+    await expect(payload.findByID({ collection: 'invoices', id: bill.id, req, user: req.user, overrideAccess: false })).rejects.toThrow()
+    await expect(payload.create({ collection: 'invoices', req, user: req.user, overrideAccess: false,
+      data: { ...bill, id: undefined, number: 'MANUAL' } })).rejects.toThrow()
     const cn = await issueCreditNote(payload, { invoice: bill.id, amount: 10, config, refund: 123 })
     expect(cn).toMatchObject({ refund: '123', net: 10, tax: 0 })
   })
