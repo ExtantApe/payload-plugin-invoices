@@ -147,6 +147,7 @@ describe('issuing against a Mongo replica set', () => {
       [() => issueInvoice(payload, { order: id, seller: {} }), 'NoSeller'],
       [async () => issueInvoice(payload, { order: (await purchase({ amount: 1.1 })).id }), 'InvalidAmount'],
       [() => issueInvoice(payload, { order: id, lines: [{ description: 'x', quantity: 1, unitPrice: 0.1 }] }), 'TotalMismatch'],
+      [() => issueInvoice(payload, { order: id, lines: [{ description: 'x', quantity: 2, unitPrice: 0.5 }] }), 'TotalMismatch'],
     ] as const) {
       await expect(promise()).rejects.toMatchObject({ code, status: 400, isPublic: true })
       expect(refusalCodes).toContain(code)

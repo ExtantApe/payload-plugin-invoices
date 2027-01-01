@@ -105,7 +105,7 @@ async function itemLine(req: PayloadRequest, o: typeof defaults, currency: strin
 function balance(lines: InvoiceLine[], total: number) {
   const result = lines.map(line => {
     const lineTotal = line.lineTotal ?? line.quantity * line.unitPrice
-    if (!Number.isSafeInteger(lineTotal)) throw new InvoiceError('TotalMismatch')
+    if (!Number.isSafeInteger(line.unitPrice) || !Number.isSafeInteger(lineTotal)) throw new InvoiceError('TotalMismatch')
     return { ...line, lineTotal }
   })
   const difference = total - result.reduce((sum, line) => sum + line.lineTotal, 0)
