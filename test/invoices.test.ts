@@ -14,8 +14,14 @@ const orders = named('purchases', [
   { type: 'row', fields: [{ name: 'amount', type: 'number', admin: { components: {
     Field: { path: '/fixtures/Amount', clientProps: { currenciesConfig } },
   } } }] },
-  ...['currency','items','transactions','shippingAddress',
-  'customerEmail','customer','orderNumber'].map(name => ({ name, type: 'json' as const }))])
+  { name: 'currency', type: 'text' },
+  { name: 'items', type: 'json' },
+  { name: 'transactions', type: 'json' },
+  { name: 'shippingAddress', type: 'json' },
+  { name: 'customerEmail', type: 'email' },
+  { name: 'customer', type: 'relationship', relationTo: 'accounts' },
+  { name: 'orderNumber', type: 'text' },
+])
 const collections = [orders, named('catalog', [{ name: 'title', type: 'text' }, { name: 'priceInEUR', type: 'number' }]),
   named('sizes', [{ name: 'sku', type: 'text' }, { name: 'priceInEUR', type: 'number' }]),
   named('payments', [{ name: 'billingAddress', type: 'json' }]),
@@ -60,7 +66,7 @@ describe('issuing against a Mongo replica set', () => {
     db = await MongoMemoryReplSet.create({ replSet: { count: 1 } })
     payload = await getPayload({ config: buildConfig({ secret: 'local-invoice-fixture-secret', admin: { user: 'accounts' },
       db: mongooseAdapter({ url: db.getUri('shop') }), collections,
-      plugins: [invoicesPlugin({ ordersSlug: 'purchases' }), install], typescript: { autoGenerate: false } }) })
+      plugins: [install], typescript: { autoGenerate: false } }) })
     const models = (payload.db as unknown as {
       collections: Record<string, {
         createCollection: () => Promise<unknown>
@@ -162,6 +168,7 @@ describe('issuing against a Mongo replica set', () => {
       [async () => issueInvoice(payload, { order: (await purchase({ amount: 1.1 })).id }), 'InvalidAmount'],
       [() => issueInvoice(payload, { order: id, lines: [{ description: 'x', quantity: 1, unitPrice: 0.1 }] }), 'TotalMismatch'],
       [() => issueCreditNote(payload, { invoice: missing, amount: 1 }), 'InvoiceNotFound'],
+      [() => issueInvoice(payload, { order: id, lines: [{ description: 'x', quantity: 2, unitPrice: 0.5 }] }), 'TotalMismatch'],
     ] as const) {
       await expect(promise()).rejects.toMatchObject({ code, status: 400, isPublic: true })
       expect(refusalCodes).toContain(code)
