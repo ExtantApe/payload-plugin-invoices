@@ -4,6 +4,7 @@
 
 - Repo set up.
 - The invoice and counter collections, their options and access rules. Both refuse everyone unless the site says otherwise.
+- `issueInvoice`: numbered invoices copied from an order, with currency decimals taken from the store configuration.
 
 **Tested:** GitHub CI runs the typecheck, tests and build.
 

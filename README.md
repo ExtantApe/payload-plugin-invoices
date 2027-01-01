@@ -1,17 +1,20 @@
 # @extantape/payload-plugin-invoices
 
-Invoices for Payload ecommerce stores. This version adds the invoice and counter collections, their options and their access rules. Issuing invoices, credit notes and PDF downloads are not built yet.
+Invoices for Payload ecommerce stores. Each invoice stores the amounts, addresses and descriptions it was issued with. Credit notes and PDF downloads are not built yet.
 
 **Status:** early. Nothing is published to npm yet.
 
 ## Installation
 
-Install `@extantape/payload-plugin-invoices` in a Payload 3.94.2+ project. Register the plugin after the ecommerce plugin or collection that provides orders.
+Install `@extantape/payload-plugin-invoices` in a Payload 3.94.2+ project. Register the plugin after the ecommerce plugin or collection that provides orders. The database must support transactions. With MongoDB, use a replica set.
 
 ```ts
 import { invoicesPlugin } from '@extantape/payload-plugin-invoices'
 
 const plugin = invoicesPlugin({
+  seller: { name: 'Kiln Works', country: 'US' },
+  taxRate: 20,
+  footer: 'Thank you for your order.',
   readAccess: ({ req }) =>
     req.user ? { 'buyer.email': { equals: req.user.email } } : false,
 })
@@ -20,14 +23,37 @@ const plugin = invoicesPlugin({
 
 Both `createAccess` and `readAccess` default to denying everyone. Grant direct create access only to callers trusted to supply a complete financial document. For customer downloads, choose a read rule appropriate to your store's identity model.
 
+## Issue documents on the server
+
+```ts
+import { issueInvoice } from '@extantape/payload-plugin-invoices'
+
+const invoice = await issueInvoice(payload, { order: order.id, req })
+```
+
+Authorize the caller before invoking the helper. It uses Payload's Local API with access override. An existing request transaction owns the commit and any retry. Otherwise the helper starts a transaction and retries conflicting counter writes. Numbering starts at one per series and UTC year. Additional internal rows in the hidden counter collection serialize checks on each order across series and years.
+
+Supply amounts in integer minor units. For example, `250` represents EUR 2.50. The order amount includes tax. An invoice uses the order's items and adds an adjustment for any difference between the line sum and the order amount. Supply `lines`, `seller`, `buyer`, `dueAt` or `notes` to customize a snapshot. Without an explicit buyer, billing details take precedence over shipping details.
+
+Use `allowDuplicate: true` to issue another invoice for an order. Business refusals throw a public HTTP 400 `InvoiceError` with a `code` listed in `refusalCodes`.
+
 ## Configuration
 
 | Option | Default |
 | --- | --- |
 | ordersSlug, invoicesSlug, countersSlug | orders, invoices, invoice-counters |
+| customersSlug, productsSlug, variantsSlug, transactionsSlug | users, products, variants, transactions |
 | refundsSlug | Empty string. A configured and installed refunds collection enables a relationship. Otherwise the refund identifier is text. |
+| currencies | Read from the orders amount field at issue time. |
+| series | INV |
+| seller | Empty object. Supply a name at configuration or issue time. |
+| taxRate, footer | 0 percent, empty string |
 | createAccess, readAccess | Deny |
+
+At issue time the plugin reads `admin.components.Field.clientProps.currenciesConfig.supportedCurrencies` from the orders collection's numeric `amount` field. Set `currencies?: { code: string; decimals: number }[]` to replace that list entirely, for example `currencies: [{ code: 'JPY', decimals: 0 }, { code: 'KWD', decimals: 3 }]`. Codes match case-insensitively. Missing configuration, an empty or unlisted order currency, or a decimal count outside the integers 0 through 8 raises `UnknownCurrency` before any write or number allocation.
+
+Issuing helpers use the installed settings. Pass a partial `config` in the arguments to override settings for a call. Published types include `InvoicesPluginOptions`, `IssueInvoiceArgs`, `Address`, `InvoiceLine` and `RefusalCode`.
 
 ## Development
 
-Run `npm run typecheck`, `npm test` and `npm run build` with the Node version specified in package.json. MIT © EXTANT APE.
+Run `npm run typecheck`, `npm test` and `npm run build` with the Node version specified in package.json. Integration tests use a temporary MongoDB replica set and require an available MongoDB binary. MIT © EXTANT APE.
