@@ -46,7 +46,7 @@ const invoice = await issueInvoice(payload, { order: order.id, req })
 
 Authorize the caller before invoking the helper. It uses Payload's Local API with access override. An existing request transaction owns the commit and any retry. Otherwise the helper starts a transaction and retries conflicting counter writes. Numbering starts at one per series and UTC year. Additional internal rows in the hidden counter collection serialize checks on each order across series and years.
 
-Supply amounts in integer minor units. For example, `250` represents EUR 2.50. The order amount includes tax. An invoice uses the order's items and adds an adjustment for any difference between the line sum and the order amount. Supply `lines`, `seller`, `buyer`, `dueAt` or `notes` to customize a snapshot. Without an explicit buyer, billing details take precedence over shipping details.
+Supply amounts in integer minor units. For example, `250` represents EUR 2.50. The order amount includes tax. For each order item, the invoice uses the current variant price if available, otherwise the current product price. Any difference between the line sum and the order amount appears as an Adjustment line. Supply `lines`, `seller`, `buyer`, `dueAt` or `notes` to customize a snapshot. Without an explicit buyer, billing details take precedence over shipping details.
 
 Use `allowDuplicate: true` to issue another invoice for an order. Business refusals throw a public HTTP 400 `InvoiceError` with a `code` listed in `refusalCodes`.
 

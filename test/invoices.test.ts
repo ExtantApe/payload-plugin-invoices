@@ -66,6 +66,15 @@ describe('issuing against a Mongo replica set', () => {
   const invoice = async () => issueInvoice(payload, { order: (await purchase()).id })
   const missing = '000000000000000000000001'
 
+  it('refuses an order object without creating an invoice or counter', async () => {
+    const order = await purchase()
+    const counts = () => Promise.all(['bills', 'serials'].map(collection => payload.count({ collection })))
+    const before = await counts()
+    // @ts-expect-error Exercise the runtime check for callers passing a document.
+    await expect(issueInvoice(payload, { order })).rejects.toMatchObject({ code: 'OrderNotFound' })
+    expect(await counts()).toEqual(before)
+  })
+
   it('copies catalog, transaction and customer data and balances whole minor units', async () => {
     const product = await payload.create({ collection: 'catalog', data: { title: 'Cup', priceInEUR: 30 } })
     const variant = await payload.create({ collection: 'sizes', data: { sku: 'L', priceInEUR: 40 } })
