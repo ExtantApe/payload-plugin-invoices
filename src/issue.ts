@@ -57,7 +57,6 @@ async function atomic<T>(payload: Payload, source: PayloadRequest | undefined, w
 }
 
 async function read(req: PayloadRequest, collection: string, value: unknown): Promise<Row | undefined> {
-  if (value && typeof value === 'object') return value as Row
   if ((typeof value !== 'string' && typeof value !== 'number') || !req.payload.collections[collection]) return
   return await req.payload.findByID({ collection, id: value, req, depth: 0, overrideAccess: true, disableErrors: true }) ?? undefined
 }
@@ -82,7 +81,7 @@ async function claim(req: PayloadRequest, collection: string, series: string, ye
   const updated = await req.payload.db.updateOne({
     collection, req, id: current.id,
     data: { next: { $inc: 1 } },
-  })
+  }) as { next: number } | null | undefined
   if (!updated) throw new Error('write conflict claiming ' + key)
   return Number(updated.next) - 1
 }

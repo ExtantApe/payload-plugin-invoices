@@ -15,11 +15,24 @@ const plugin = invoicesPlugin({
   seller: { name: 'Kiln Works', country: 'US' },
   taxRate: 20,
   footer: 'Thank you for your order.',
-  readAccess: ({ req }) =>
-    req.user ? { 'buyer.email': { equals: req.user.email } } : false,
+  readAccess: ({ req }) => {
+    const { user } = req
+    if (
+      user?.collection !== 'customers' ||
+      !('_verified' in user) ||
+      user._verified !== true ||
+      typeof user.email !== 'string' ||
+      !user.email.trim()
+    ) {
+      return false
+    }
+    return { 'buyer.email': { equals: user.email } }
+  },
 })
 // Add plugin to the Payload config's plugins array.
 ```
+
+Enable `auth.verify` on the `customers` auth collection for this example. Without verification, someone could sign up with a guest's checkout email and read that guest's invoices.
 
 Both `createAccess` and `readAccess` default to denying everyone. Grant direct create access only to callers trusted to supply a complete financial document. For customer downloads, choose a read rule appropriate to your store's identity model.
 
@@ -40,7 +53,7 @@ const credit = await issueCreditNote(payload, {
 
 Authorize the caller before invoking either helper. Both use Payload's Local API with access override. An existing request transaction owns the commit and any retry. Otherwise the helper starts a transaction and retries conflicting counter writes. Numbering starts at one per series and UTC year. Additional internal rows in the hidden counter collection serialize checks on each order, credited invoice and refund across series and years.
 
-Supply amounts in integer minor units. For example, `250` represents EUR 2.50. The order amount includes tax. An invoice uses the order's items and adds an adjustment for any difference between the line sum and the order amount. Supply `lines`, `seller`, `buyer`, `dueAt` or `notes` to customize a snapshot. Without an explicit buyer, billing details take precedence over shipping details. A credit note takes a positive integer amount and copies its parties and currency from the original invoice.
+Supply amounts in integer minor units. For example, `250` represents EUR 2.50. The order amount includes tax. For each order item, the invoice uses the current variant price if available, otherwise the current product price. Any difference between the line sum and the order amount appears as an Adjustment line. Supply `lines`, `seller`, `buyer`, `dueAt` or `notes` to customize a snapshot. Without an explicit buyer, billing details take precedence over shipping details. A credit note takes a positive integer amount and copies its parties and currency from the original invoice.
 
 Use `allowDuplicate: true` to issue another invoice for an order or another credit for a refund. The combined credits must still fit within the original total. Business refusals throw a public HTTP 400 `InvoiceError` with a `code` listed in `refusalCodes`.
 
