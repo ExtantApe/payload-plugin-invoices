@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { buildConfig, createLocalReq, getPayload, type CollectionConfig, type Config, type Field, type Payload } from 'payload'
 import { mongooseAdapter } from '@payloadcms/db-mongodb'
 import { MongoMemoryReplSet } from 'mongodb-memory-server'
-import { addressKeys, InvoiceError, invoicesPlugin, issueInvoice, refusalCodes } from '../src/index.js'
+import { addressKeys, InvoiceError, invoicesPlugin, issueCreditNote, issueInvoice, refusalCodes } from '../src/index.js'
 
 const named = (slug: string, fields: Field[] = []): CollectionConfig => ({ slug, fields })
 const currenciesConfig = { defaultCurrency: 'EUR', supportedCurrencies: [
@@ -23,8 +23,10 @@ const orders = named('purchases', [
 ])
 const collections = [orders, named('catalog', [{ name: 'title', type: 'text' }, { name: 'priceInEUR', type: 'number' }]),
   named('sizes', [{ name: 'sku', type: 'text' }, { name: 'priceInEUR', type: 'number' }]),
-  named('payments', [{ name: 'billingAddress', type: 'json' }]), named('returns'),
+  named('payments', [{ name: 'billingAddress', type: 'json' }]),
+  named('returns', [{ name: 'order', type: 'relationship', relationTo: 'purchases' }]),
   { ...named('accounts'), auth: true }]
+const installDefaultAccess = invoicesPlugin({ ordersSlug: 'purchases' })
 const install = invoicesPlugin({ ordersSlug: 'purchases', invoicesSlug: 'bills', countersSlug: 'serials',
   customersSlug: 'accounts', productsSlug: 'catalog', variantsSlug: 'sizes', transactionsSlug: 'payments',
   refundsSlug: 'returns', seller: { name: 'Kiln Works' }, taxRate: 20, footer: 'Made by hand',
@@ -47,7 +49,8 @@ it('installs only after orders and preserves the input config', () => {
   expect(invoice.fields).toContainEqual(expect.objectContaining({ name: 'refund', type: 'text' }))
   function check(fields: Field[]) {
     for (const field of fields) {
-      expect('access' in field && field.access?.update?.(inputs)).toBe(false)
+      const access = 'access' in field ? field.access : undefined
+      expect(access && 'update' in access && access.update?.(inputs)).toBe(false)
       if ('fields' in field) check(field.fields)
     }
   }
@@ -64,7 +67,8 @@ describe('issuing against a Mongo replica set', () => {
     db = await MongoMemoryReplSet.create({ replSet: { count: 1 } })
     payload = await getPayload({ config: buildConfig({ secret: 'local-invoice-fixture-secret', admin: { user: 'accounts' },
       db: mongooseAdapter({ url: db.getUri('shop') }), collections,
-      plugins: [install], typescript: { autoGenerate: false } }) })
+      // The last installation supplies the runtime options for calls without overrides.
+      plugins: [installDefaultAccess, install], typescript: { autoGenerate: false } }) })
     const models = (payload.db as unknown as {
       collections: Record<string, {
         createCollection: () => Promise<unknown>
@@ -79,6 +83,18 @@ describe('issuing against a Mongo replica set', () => {
   const purchase = (extra = {}) => payload.create({ collection: 'purchases', data: { amount: 120, currency: 'EUR', ...extra } })
   const invoice = async () => issueInvoice(payload, { order: (await purchase()).id })
   const missing = '000000000000000000000001'
+
+  it('denies ordinary reads and creates by default and stores a text refund without a refunds collection', async () => {
+    const config = { invoicesSlug: 'invoices', countersSlug: 'invoice-counters', refundsSlug: '', taxRate: 0 }
+    const bill = await issueInvoice(payload, { order: (await purchase()).id, config })
+    const req = await createLocalReq({}, payload)
+    req.user = { ...account, collection: 'accounts' } as NonNullable<typeof req.user>
+    await expect(payload.findByID({ collection: 'invoices', id: bill.id, req, user: req.user, overrideAccess: false })).rejects.toThrow()
+    await expect(payload.create({ collection: 'invoices', req, user: req.user, overrideAccess: false,
+      data: { ...bill, id: undefined, number: 'MANUAL' } })).rejects.toThrow()
+    const cn = await issueCreditNote(payload, { invoice: bill.id, amount: 10, config, refund: 123 })
+    expect(cn).toMatchObject({ refund: '123', net: 10, tax: 0 })
+  })
 
   it('refuses an order object without creating an invoice or counter', async () => {
     const order = await purchase()
@@ -115,6 +131,12 @@ describe('issuing against a Mongo replica set', () => {
     expect(bill.lines[1]).toMatchObject({ description: 'Adjustment', lineTotal: -1 })
   })
 
+  it.each([['jpy', 0], ['KWD', 3]] as const)('snapshots %s precision for credits', async (currency, decimals) => {
+    const bill = await issueInvoice(payload, { order: (await purchase({ currency })).id })
+    const credit = await issueCreditNote(payload, { invoice: bill.id, amount: 15, config: { currencies: [] } })
+    for (const doc of [bill, credit]) expect(doc).toMatchObject({ currency: currency.toUpperCase(), decimals })
+  })
+
   it('uses the supplied precision', async () => {
     const order = (await purchase()).id
     const config = { currencies: [{ code: 'eur', decimals: 4 }] }
@@ -147,6 +169,7 @@ describe('issuing against a Mongo replica set', () => {
       [() => issueInvoice(payload, { order: id, seller: {} }), 'NoSeller'],
       [async () => issueInvoice(payload, { order: (await purchase({ amount: 1.1 })).id }), 'InvalidAmount'],
       [() => issueInvoice(payload, { order: id, lines: [{ description: 'x', quantity: 1, unitPrice: 0.1 }] }), 'TotalMismatch'],
+      [() => issueCreditNote(payload, { invoice: missing, amount: 1 }), 'InvoiceNotFound'],
       [() => issueInvoice(payload, { order: id, lines: [{ description: 'x', quantity: 2, unitPrice: 0.5 }] }), 'TotalMismatch'],
     ] as const) {
       await expect(promise()).rejects.toMatchObject({ code, status: 400, isPublic: true })
@@ -230,5 +253,60 @@ describe('issuing against a Mongo replica set', () => {
     }
     await expect(payload.create({ collection: 'bills', data: {}, overrideAccess: false })).rejects.toThrow()
     await expect(payload.findByID({ collection: 'bills', id: bill.id, overrideAccess: false })).rejects.toThrow()
+  })
+
+  it('refuses an invoice object without creating a credit note or counter', async () => {
+    const bill = await invoice()
+    const counts = () => Promise.all(['bills', 'serials'].map(collection => payload.count({ collection })))
+    const before = await counts()
+    // @ts-expect-error Exercise the runtime check for callers passing a document.
+    await expect(issueCreditNote(payload, { invoice: bill, amount: 1 })).rejects.toMatchObject({ code: 'InvoiceNotFound' })
+    expect(await counts()).toEqual(before)
+  })
+
+  it('refuses missing refunds, refunds from another order and refund objects', async () => {
+    const bill = await invoice()
+    const other = await purchase()
+    const refund = await payload.create({ collection: 'returns', data: { order: other.id } })
+    const args = { invoice: bill.id, amount: 1 }
+    for (const id of [missing, refund.id])
+      await expect(issueCreditNote(payload, { ...args, refund: id })).rejects.toMatchObject({ code: 'RefundNotFound' })
+    const forged = { id: refund.id, order: bill.order }
+    // @ts-expect-error Exercise the runtime check for refund documents.
+    await expect(issueCreditNote(payload, { ...args, refund: forged })).rejects.toMatchObject({ code: 'RefundNotFound' })
+  })
+
+  it('credits snapshots, rejects invalid amounts and enforces one credit per refund', async () => {
+    const bill = await invoice()
+    const refund = (await payload.create({ collection: 'returns', data: { order: bill.order } })).id
+    const args = { invoice: bill.id, amount: 30, refund, notes: 'Returned' }
+    for (const amount of [0,-1,0.5]) await expect(issueCreditNote(payload, { ...args, amount })).rejects.toMatchObject({ code: 'InvalidAmount' })
+    const cn = await issueCreditNote(payload, args)
+    expect(cn).toMatchObject({ series: 'CN', kind: 'credit-note', creditedNumber: bill.number, creditedInvoice: bill.id,
+      refund, notes: 'Returned', total: 30, net: 25, tax: 5, seller: bill.seller, buyer: bill.buyer, currency: bill.currency })
+    await expect(issueCreditNote(payload, args)).rejects.toMatchObject({ code: 'AlreadyIssued' })
+    await expect(issueCreditNote(payload, { ...args, allowDuplicate: true })).resolves.toMatchObject({ total: 30 })
+    await expect(issueCreditNote(payload, { ...args, invoice: cn.id })).rejects.toMatchObject({ code: 'InvoiceNotFound' })
+  })
+
+  it('enforces the credit ceiling across concurrent series', async () => {
+    const bill = await invoice()
+    const results = await Promise.allSettled(['C1','C2'].map(creditNoteSeries => issueCreditNote(payload, {
+      invoice: bill.id, amount: 70, config: { creditNoteSeries },
+    })))
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1)
+    expect(results.find(r => r.status === 'rejected')).toMatchObject({ reason: { code: 'OverCredited' } })
+    await expect(issueCreditNote(payload, { invoice: bill.id, amount: 50 })).resolves.toMatchObject({ total: 50 })
+  })
+
+  it('serializes a shared refund even when two different invoices are credited', async () => {
+    const order = (await purchase()).id
+    const first = await issueInvoice(payload, { order })
+    const second = await issueInvoice(payload, { order, allowDuplicate: true })
+    const refund = (await payload.create({ collection: 'returns', data: { order } })).id
+    const results = await Promise.allSettled([first, second].map(bill =>
+      issueCreditNote(payload, { invoice: bill.id, refund, amount: 5 })))
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1)
+    expect(results.find(r => r.status === 'rejected')).toMatchObject({ reason: { code: 'AlreadyIssued' } })
   })
 })

@@ -1,6 +1,6 @@
 # @extantape/payload-plugin-invoices
 
-Invoices for Payload ecommerce stores. Each invoice stores the amounts, addresses and descriptions it was issued with. Credit notes and PDF downloads are not built yet.
+Issue numbered invoices and partial credit notes from a Payload ecommerce store. Each document stores the amounts, addresses and descriptions it was issued with. PDF downloads are not built yet.
 
 **Status:** early. Nothing is published to npm yet.
 
@@ -39,16 +39,23 @@ Both `createAccess` and `readAccess` default to denying everyone. Grant direct c
 ## Issue documents on the server
 
 ```ts
-import { issueInvoice } from '@extantape/payload-plugin-invoices'
+import { issueInvoice, issueCreditNote } from '@extantape/payload-plugin-invoices'
 
 const invoice = await issueInvoice(payload, { order: order.id, req })
+const credit = await issueCreditNote(payload, {
+  invoice: invoice.id,
+  amount: 250,
+  refund: refund.id,
+  notes: 'One item returned',
+  req,
+})
 ```
 
-Authorize the caller before invoking the helper. It uses Payload's Local API with access override. An existing request transaction owns the commit and any retry. Otherwise the helper starts a transaction and retries conflicting counter writes. Numbering starts at one per series and UTC year. Additional internal rows in the hidden counter collection serialize checks on each order across series and years.
+Authorize the caller before invoking either helper. Both use Payload's Local API with access override. An existing request transaction owns the commit and any retry. Otherwise the helper starts a transaction and retries conflicting counter writes. Numbering starts at one per series and UTC year. Additional internal rows in the hidden counter collection serialize checks on each order, credited invoice and refund across series and years.
 
-Supply amounts in integer minor units. For example, `250` represents EUR 2.50. The order amount includes tax. For each order item, the invoice uses the current variant price if available, otherwise the current product price. Any difference between the line sum and the order amount appears as an Adjustment line. Supply `lines`, `seller`, `buyer`, `dueAt` or `notes` to customize a snapshot. Without an explicit buyer, billing details take precedence over shipping details.
+Supply amounts in integer minor units. For example, `250` represents EUR 2.50. The order amount includes tax. For each order item, the invoice uses the current variant price if available, otherwise the current product price. Any difference between the line sum and the order amount appears as an Adjustment line. Supply `lines`, `seller`, `buyer`, `dueAt` or `notes` to customize a snapshot. Without an explicit buyer, billing details take precedence over shipping details. A credit note takes a positive integer amount and copies its parties and currency from the original invoice. Pass the invoice ID and, if you use a refunds collection, the ID of a refund from the same order.
 
-Use `allowDuplicate: true` to issue another invoice for an order. Business refusals throw a public HTTP 400 `InvoiceError` with a `code` listed in `refusalCodes`.
+Use `allowDuplicate: true` to issue another invoice for an order or another credit for a refund. The combined credits must still fit within the original total. Business refusals throw a public HTTP 400 `InvoiceError` with a `code` listed in `refusalCodes`.
 
 ## Configuration
 
@@ -58,14 +65,14 @@ Use `allowDuplicate: true` to issue another invoice for an order. Business refus
 | customersSlug, productsSlug, variantsSlug, transactionsSlug | users, products, variants, transactions |
 | refundsSlug | Empty string. A configured and installed refunds collection enables a relationship. Otherwise the refund identifier is text. |
 | currencies | Read from the orders amount field at issue time. |
-| series | INV |
+| series, creditNoteSeries | INV, CN |
 | seller | Empty object. Supply a name at configuration or issue time. |
 | taxRate, footer | 0 percent, empty string |
 | createAccess, readAccess | Deny |
 
-At issue time the plugin reads `admin.components.Field.clientProps.currenciesConfig.supportedCurrencies` from the orders collection's numeric `amount` field. Set `currencies?: { code: string; decimals: number }[]` to replace that list entirely, for example `currencies: [{ code: 'JPY', decimals: 0 }, { code: 'KWD', decimals: 3 }]`. Codes match case-insensitively. Missing configuration, an empty or unlisted order currency, or a decimal count outside the integers 0 through 8 raises `UnknownCurrency` before any write or number allocation.
+At issue time the plugin reads `admin.components.Field.clientProps.currenciesConfig.supportedCurrencies` from the orders collection's numeric `amount` field. Set `currencies?: { code: string; decimals: number }[]` to replace that list entirely, for example `currencies: [{ code: 'JPY', decimals: 0 }, { code: 'KWD', decimals: 3 }]`. Codes match case-insensitively. Missing configuration, an empty or unlisted order currency, or a decimal count outside the integers 0 through 8 raises `UnknownCurrency` before any write or number allocation. Credit notes copy the original invoice's decimal count.
 
-Issuing helpers use the installed settings. Pass a partial `config` in the arguments to override settings for a call. Published types include `InvoicesPluginOptions`, `IssueInvoiceArgs`, `Address`, `InvoiceLine` and `RefusalCode`.
+Issuing helpers use the installed settings. Pass a partial `config` in the arguments to override settings for a call. Published types include `InvoicesPluginOptions`, `IssueInvoiceArgs`, `IssueCreditNoteArgs`, `Address`, `InvoiceLine` and `RefusalCode`.
 
 ## Development
 

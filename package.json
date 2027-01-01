@@ -2,7 +2,7 @@
   "name": "@extantape/payload-plugin-invoices",
   "version": "0.0.0",
   "private": true,
-  "description": "Invoices for Payload ecommerce stores: numbered, permanent invoices issued from orders.",
+  "description": "Invoices for Payload ecommerce stores: numbered, permanent invoices and partial credit notes.",
   "keywords": [
     "payload",
     "payload-plugin",
