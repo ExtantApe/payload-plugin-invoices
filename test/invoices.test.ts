@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { buildConfig, createLocalReq, getPayload, type CollectionConfig, type Config, type Field, type Payload } from 'payload'
 import { mongooseAdapter } from '@payloadcms/db-mongodb'
 import { MongoMemoryReplSet } from 'mongodb-memory-server'
+import { PDFDocument } from 'pdf-lib'
 import { addressKeys, InvoiceError, invoicesPlugin, issueCreditNote, issueInvoice, refusalCodes } from '../src/index.js'
 
 const named = (slug: string, fields: Field[] = []): CollectionConfig => ({ slug, fields })
@@ -258,5 +259,30 @@ describe('issuing against a Mongo replica set', () => {
       issueCreditNote(payload, { invoice: bill.id, refund, amount: 5 })))
     expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1)
     expect(results.find(r => r.status === 'rejected')).toMatchObject({ reason: { code: 'AlreadyIssued' } })
+  })
+
+  it('serves paginated stored PDFs through request-user query access and uniform 404s', async () => {
+    const bill = await issueInvoice(payload, { order: (await purchase()).id, buyer: { email: account.email },
+      config: { series: 'SHOP/BLUE' }, notes: '🏺'.repeat(8000),
+      lines: Array.from({ length: 120 }, () => ({ description: '陶器', quantity: 1, unitPrice: 1 })) })
+    const get = async (id: string | number, email?: string) => {
+      const req = await createLocalReq({}, payload)
+      if (email) req.user = { ...account, email, collection: 'accounts' } as NonNullable<typeof req.user>
+      req.routeParams = { id: String(id) }
+      const endpoints = payload.collections.bills!.config.endpoints
+      const endpoint = endpoints && endpoints.find(e => e.method === 'get' && e.path === '/:id/pdf')
+      if (!endpoint) throw new Error('PDF endpoint missing')
+      return endpoint.handler(req)
+    }
+    const ok = await get(bill.id, account.email)
+    expect(ok.status).toBe(200)
+    expect(ok.headers.get('content-type')).toBe('application/pdf')
+    expect(ok.headers.get('content-disposition')).toBe('inline; filename="' + bill.number.replace('/','_') + '.pdf"')
+    expect(ok.headers.get('cache-control')).toBe('private, no-store')
+    expect((await PDFDocument.load(await ok.arrayBuffer())).getPageCount()).toBeGreaterThan(1)
+    for (const denied of [await get(bill.id, 'other@example.test'), await get(bill.id), await get(missing, account.email), await get('bad!', account.email)]) {
+      expect(denied.status).toBe(404)
+      expect(await denied.text()).toBe('')
+    }
   })
 })
