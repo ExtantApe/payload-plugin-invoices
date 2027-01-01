@@ -12,11 +12,24 @@ Install `@extantape/payload-plugin-invoices` in a Payload 3.94.2+ project. Regis
 import { invoicesPlugin } from '@extantape/payload-plugin-invoices'
 
 const plugin = invoicesPlugin({
-  readAccess: ({ req }) =>
-    req.user ? { 'buyer.email': { equals: req.user.email } } : false,
+  readAccess: ({ req }) => {
+    const { user } = req
+    if (
+      user?.collection !== 'customers' ||
+      !('_verified' in user) ||
+      user._verified !== true ||
+      typeof user.email !== 'string' ||
+      !user.email.trim()
+    ) {
+      return false
+    }
+    return { 'buyer.email': { equals: user.email } }
+  },
 })
 // Add plugin to the Payload config's plugins array.
 ```
+
+Enable `auth.verify` on the `customers` auth collection for this example. Without verification, someone could sign up with a guest's checkout email and read that guest's invoices.
 
 Both `createAccess` and `readAccess` default to denying everyone. Grant direct create access only to callers trusted to supply a complete financial document. For customer downloads, choose a read rule appropriate to your store's identity model.
 
