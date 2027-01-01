@@ -2,14 +2,15 @@
   "name": "@extantape/payload-plugin-invoices",
   "version": "0.0.0",
   "private": true,
-  "description": "Invoices for Payload ecommerce stores: numbered, permanent invoices and partial credit notes.",
+  "description": "Numbered invoices, credit notes and PDF downloads for Payload ecommerce stores.",
   "keywords": [
     "payload",
     "payload-plugin",
     "payloadcms",
+    "ecommerce",
     "invoices",
-    "invoicing",
-    "billing"
+    "credit-notes",
+    "pdf"
   ],
   "license": "MIT",
   "homepage": "https://github.com/ExtantApe/payload-plugin-invoices#readme",
@@ -54,6 +55,9 @@
     "payload": "3.97.0",
     "typescript": "^5.9.3",
     "vitest": "^5.1.0"
+  },
+  "dependencies": {
+    "pdf-lib": "^1.17.1"
   },
   "peerDependencies": {
     "payload": "^3.94.2"

@@ -1,5 +1,6 @@
 import type { CollectionConfig, Config, Field } from 'payload'
 import { addressKeys, defaults, InvoiceError, type InvoicesPluginOptions } from './types.js'
+import { pdfEndpoint } from './pdf.js'
 export * from './types.js'
 export { issueInvoice, issueCreditNote } from './issue.js'
 
@@ -21,6 +22,7 @@ export function invoicesPlugin(options: InvoicesPluginOptions = {}) {
       slug: o.invoicesSlug, admin: { useAsTitle: 'number' },
       access: { create: o.createAccess ?? deny, read: o.readAccess ?? deny, update: deny, delete: deny },
       hooks: { beforeChange: [({ operation }) => { if (operation === 'update') immutable() }], beforeDelete: [immutable] },
+      endpoints: [pdfEndpoint(o.invoicesSlug)],
       fields: ([
         { name: 'number', type: 'text', required: true, unique: true, index: true },
         { name: 'kind', type: 'select', required: true, options: ['invoice','credit-note'] },

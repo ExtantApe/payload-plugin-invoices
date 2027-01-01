@@ -1,6 +1,6 @@
 # @extantape/payload-plugin-invoices
 
-Issue numbered invoices and partial credit notes from a Payload ecommerce store. Each document stores the amounts, addresses and descriptions it was issued with. PDF downloads are not built yet.
+Issue numbered invoices and partial credit notes from a Payload ecommerce store. Each document stores the amounts, addresses and descriptions it was issued with. Each can be downloaded as a PDF.
 
 **Status:** early. Nothing is published to npm yet.
 
@@ -73,6 +73,10 @@ Use `allowDuplicate: true` to issue another invoice for an order or another cred
 At issue time the plugin reads `admin.components.Field.clientProps.currenciesConfig.supportedCurrencies` from the orders collection's numeric `amount` field. Set `currencies?: { code: string; decimals: number }[]` to replace that list entirely, for example `currencies: [{ code: 'JPY', decimals: 0 }, { code: 'KWD', decimals: 3 }]`. Codes match case-insensitively. Missing configuration, an empty or unlisted order currency, or a decimal count outside the integers 0 through 8 raises `UnknownCurrency` before any write or number allocation. Credit notes copy the original invoice's decimal count.
 
 Issuing helpers use the installed settings. Pass a partial `config` in the arguments to override settings for a call. Published types include `InvoicesPluginOptions`, `IssueInvoiceArgs`, `IssueCreditNoteArgs`, `Address`, `InvoiceLine` and `RefusalCode`.
+
+## Download a PDF
+
+An authenticated client can request `GET /api/invoices/:id/pdf` with its normal Payload credentials. Substitute the configured collection slug if needed. Downloads use the collection's read policy, including query constraints, and are served inline with private, no-store caching. Missing documents, invalid IDs and denied requests return HTTP 404. Issued documents are permanent, including when writes use access override.
 
 ## Development
 

@@ -13,6 +13,7 @@
 - `issueCreditNote`: partial credit notes that never add up to more than their invoice.
 - Credit notes reject invoice objects and load invoices by ID.
 - Credit notes now verify that a linked refund belongs to the invoice’s order.
+- PDF download at `GET /api/invoices/:id/pdf`, limited to what the signed-in user can read.
 
 **Tested:** GitHub CI runs the typecheck, tests and build.
 
