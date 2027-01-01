@@ -173,6 +173,11 @@ export async function issueCreditNote(payload: Payload, args: IssueCreditNoteArg
     const refundField = payload.collections[o.invoicesSlug]?.config.fields.find(field => 'name' in field && field.name === 'refund')
     const refund = args.refund == null || refundField?.type === 'relationship' ? args.refund : String(args.refund)
     if (refund != null) {
+      if (refundField?.type === 'relationship') {
+        const record = await read(req, o.refundsSlug, refund)
+        if (record?.order == null || invoice.order == null || String(record.order) !== String(invoice.order))
+          throw new InvoiceError('RefundNotFound')
+      }
       await guard(req, o, 'refund', refund)
       if (!args.allowDuplicate && (await matching(req, o.invoicesSlug, { refund: { equals: refund } })).length)
         throw new InvoiceError('AlreadyIssued')

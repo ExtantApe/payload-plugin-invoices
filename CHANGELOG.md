@@ -11,6 +11,8 @@
 - Invoice issuance now rejects order objects and loads orders and related records by ID.
 - Documented how current variant and product prices affect the Adjustment line.
 - `issueCreditNote`: partial credit notes that never add up to more than their invoice.
+- Credit notes reject invoice objects and load invoices by ID.
+- Credit notes now verify that a linked refund belongs to the invoice’s order.
 
 **Tested:** GitHub CI runs the typecheck, tests and build.
 

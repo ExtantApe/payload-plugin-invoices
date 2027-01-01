@@ -17,7 +17,8 @@ const orders = named('purchases', [
   'customerEmail','customer','orderNumber'].map(name => ({ name, type: 'json' as const }))])
 const collections = [orders, named('catalog', [{ name: 'title', type: 'text' }, { name: 'priceInEUR', type: 'number' }]),
   named('sizes', [{ name: 'sku', type: 'text' }, { name: 'priceInEUR', type: 'number' }]),
-  named('payments', [{ name: 'billingAddress', type: 'json' }]), named('returns'),
+  named('payments', [{ name: 'billingAddress', type: 'json' }]),
+  named('returns', [{ name: 'order', type: 'relationship', relationTo: 'purchases' }]),
   { ...named('accounts'), auth: true }]
 const install = invoicesPlugin({ ordersSlug: 'purchases', invoicesSlug: 'bills', countersSlug: 'serials',
   customersSlug: 'accounts', productsSlug: 'catalog', variantsSlug: 'sizes', transactionsSlug: 'payments',
@@ -236,9 +237,30 @@ describe('issuing against a Mongo replica set', () => {
     await expect(payload.findByID({ collection: 'bills', id: bill.id, overrideAccess: false })).rejects.toThrow()
   })
 
+  it('refuses an invoice object without creating a credit note or counter', async () => {
+    const bill = await invoice()
+    const counts = () => Promise.all(['bills', 'serials'].map(collection => payload.count({ collection })))
+    const before = await counts()
+    // @ts-expect-error Exercise the runtime check for callers passing a document.
+    await expect(issueCreditNote(payload, { invoice: bill, amount: 1 })).rejects.toMatchObject({ code: 'InvoiceNotFound' })
+    expect(await counts()).toEqual(before)
+  })
+
+  it('refuses missing refunds, refunds from another order and refund objects', async () => {
+    const bill = await invoice()
+    const other = await purchase()
+    const refund = await payload.create({ collection: 'returns', data: { order: other.id } })
+    const args = { invoice: bill.id, amount: 1 }
+    for (const id of [missing, refund.id])
+      await expect(issueCreditNote(payload, { ...args, refund: id })).rejects.toMatchObject({ code: 'RefundNotFound' })
+    const forged = { id: refund.id, order: bill.order }
+    // @ts-expect-error Exercise the runtime check for refund documents.
+    await expect(issueCreditNote(payload, { ...args, refund: forged })).rejects.toMatchObject({ code: 'RefundNotFound' })
+  })
+
   it('credits snapshots, rejects invalid amounts and enforces one credit per refund', async () => {
     const bill = await invoice()
-    const refund = (await payload.create({ collection: 'returns', data: {} })).id
+    const refund = (await payload.create({ collection: 'returns', data: { order: bill.order } })).id
     const args = { invoice: bill.id, amount: 30, refund, notes: 'Returned' }
     for (const amount of [0,-1,0.5]) await expect(issueCreditNote(payload, { ...args, amount })).rejects.toMatchObject({ code: 'InvalidAmount' })
     const cn = await issueCreditNote(payload, args)
@@ -260,9 +282,10 @@ describe('issuing against a Mongo replica set', () => {
   })
 
   it('serializes a shared refund even when two different invoices are credited', async () => {
-    const first = await invoice()
-    const second = await invoice()
-    const refund = (await payload.create({ collection: 'returns', data: {} })).id
+    const order = (await purchase()).id
+    const first = await issueInvoice(payload, { order })
+    const second = await issueInvoice(payload, { order, allowDuplicate: true })
+    const refund = (await payload.create({ collection: 'returns', data: { order } })).id
     const results = await Promise.allSettled([first, second].map(bill =>
       issueCreditNote(payload, { invoice: bill.id, refund, amount: 5 })))
     expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1)
