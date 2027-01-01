@@ -61,6 +61,14 @@ describe('issuing against a Mongo replica set', () => {
     payload = await getPayload({ config: buildConfig({ secret: 'local-invoice-fixture-secret', admin: { user: 'accounts' },
       db: mongooseAdapter({ url: db.getUri('shop') }), collections,
       plugins: [invoicesPlugin({ ordersSlug: 'purchases' }), install], typescript: { autoGenerate: false } }) })
+    const models = (payload.db as unknown as {
+      collections: Record<string, {
+        createCollection: () => Promise<unknown>
+        ensureIndexes: () => Promise<unknown>
+      }>
+    }).collections
+    for (const m of Object.values(models)) await m.createCollection().catch(() => undefined)
+    for (const m of Object.values(models)) await m.ensureIndexes()
     account = await payload.create({ collection: 'accounts', data: { email: 'potter@example.test', password: 'local-only-password' } }) as typeof account
   })
   afterAll(async () => { await payload?.destroy(); await db?.stop() })

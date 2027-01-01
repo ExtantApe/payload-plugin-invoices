@@ -81,7 +81,7 @@ async function claim(req: PayloadRequest, collection: string, series: string, ye
   const updated = await req.payload.db.updateOne({
     collection, req, id: current.id,
     data: { next: { $inc: 1 } },
-  }) as { next: number } | null | undefined
+  }) as unknown as { next: number } | null | undefined
   if (!updated) throw new Error('write conflict claiming ' + key)
   return Number(updated.next) - 1
 }
