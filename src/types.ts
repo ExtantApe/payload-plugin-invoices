@@ -1,7 +1,7 @@
 import { APIError, type Access, type PayloadRequest } from 'payload'
 
 export const refusalCodes = ['AlreadyIssued', 'InvalidAmount', 'InvoiceImmutable', 'InvoiceNotFound',
-  'NoSeller', 'NumberUnavailable', 'OrderNotFound', 'OverCredited', 'TotalMismatch', 'UnknownCurrency'] as const
+  'NoSeller', 'NumberUnavailable', 'OrderNotFound', 'OverCredited', 'RefundNotFound', 'TotalMismatch', 'UnknownCurrency'] as const
 export type RefusalCode = typeof refusalCodes[number]
 export class InvoiceError extends APIError {
   readonly code: RefusalCode
