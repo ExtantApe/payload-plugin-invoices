@@ -2,8 +2,11 @@
 
 ## Unreleased
 
-- Repo set up. No plugin code yet.
+- Repo set up.
 - Proposed a plan for the first version in `docs/design.md`.
+- The invoice and counter collections, their options and access rules. Both refuse everyone unless the site says otherwise.
+- The README example now requires a verified customer account with a non-empty email to read invoices.
 
-**Tested:** leak check.
-**Not-tested:** no plugin code in this change.
+**Tested:** GitHub CI runs the typecheck, tests and build.
+
+**Not tested:** nothing was run locally. Postgres and SQLite are untried.
