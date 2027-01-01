@@ -24,6 +24,7 @@ All optional.
 | Option | Default | |
 | --- | --- | --- |
 | `createAccess`, `readAccess` | refuse everyone | Payload `Access` functions |
+| `currencies` | the store's ecommerce currencies | `{ code, decimals }[]`. When set, it is the only source. |
 | `ordersSlug`, `invoicesSlug`, `countersSlug` | `orders`, `invoices`, `invoice-counters` | |
 | `customersSlug`, `productsSlug`, `variantsSlug`, `transactionsSlug` | `users`, `products`, `variants`, `transactions` | |
 | `refundsSlug` | empty | When set and installed, `refund` is a relationship. Otherwise it is text. |
@@ -62,6 +63,7 @@ Update and delete are also refused by hooks, so code that overrides access is re
 - Numbers look like `INV-2027-00001`: one sequence per series and UTC year, claimed in the same transaction as the document.
 - One invoice per order and one credit note per refund, unless the caller asks for a duplicate.
 - Credit notes for an invoice never add up to more than its total, including when issued at the same moment.
+- Each currency's number of decimals comes from the store's ecommerce currency configuration, or from `currencies`. An order in a currency with no known decimals is refused before a number is claimed. A credit note keeps the original invoice's decimals.
 - Amounts are whole minor units. `net` is the total divided by (1 + rate / 100), rounded to the nearest unit, and `tax` is the rest, so the two always add up to the total.
 - If the lines do not add up to the order total, one `Adjustment` line covers the difference.
 - Refusals throw `InvoiceError` with one of `refusalCodes`.
@@ -69,7 +71,7 @@ Update and delete are also refused by hooks, so code that overrides access is re
 
 ## Limits of the first version
 
-Two decimal places for every currency, so currencies with none or three are not supported yet. The PDF uses a standard font, and characters it cannot draw print as `?`. No custom templates, emailing or automatic issuing.
+The PDF uses a standard font, and characters it cannot draw print as `?`. No custom templates, emailing or automatic issuing.
 
 ## Pull requests to follow
 
