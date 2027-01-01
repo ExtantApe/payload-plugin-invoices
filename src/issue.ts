@@ -1,6 +1,6 @@
 import { createLocalReq, type Field, type Payload, type PayloadRequest, type Where } from 'payload'
 import { addressKeys, defaults, InvoiceError, type Address, type ID, type InvoiceLine,
-  type InvoicesPluginOptions, type IssueInvoiceArgs } from './types.js'
+  type InvoicesPluginOptions, type IssueInvoiceArgs, type IssueCreditNoteArgs } from './types.js'
 
 // Source collections are host-defined. Resolve their selected fields at the Local API boundary.
 type Row = Record<string, any>
@@ -162,5 +162,29 @@ export async function issueInvoice(payload: Payload, args: IssueInvoiceArgs) {
     return persist(req, o, o.series, { kind: 'invoice', order: order.id,
       orderReference: String(order.orderReference ?? order.orderNumber ?? order.reference ?? order.id), seller, buyer, currency, decimals,
       lines: balance(lines, order.amount), ...split(order.amount, o.taxRate), dueAt: args.dueAt, notes: args.notes, footer: o.footer })
+  })
+}
+export async function issueCreditNote(payload: Payload, args: IssueCreditNoteArgs) {
+  const o = options(payload, args.config)
+  return atomic(payload, args.req, async req => {
+    const invoice = await read(req, o.invoicesSlug, args.invoice)
+    if (invoice?.kind !== 'invoice') throw new InvoiceError('InvoiceNotFound')
+    if (!Number.isSafeInteger(args.amount) || args.amount <= 0) throw new InvoiceError('InvalidAmount')
+    await guard(req, o, 'credit', invoice.id)
+    const refundField = payload.collections[o.invoicesSlug]?.config.fields.find(field => 'name' in field && field.name === 'refund')
+    const refund = args.refund == null || refundField?.type === 'relationship' ? args.refund : String(args.refund)
+    if (refund != null) {
+      await guard(req, o, 'refund', refund)
+      if (!args.allowDuplicate && (await matching(req, o.invoicesSlug, { refund: { equals: refund } })).length)
+        throw new InvoiceError('AlreadyIssued')
+    }
+    const previous = await matching(req, o.invoicesSlug, { creditedInvoice: { equals: invoice.id } }, true)
+    if (previous.reduce((sum, row) => sum + Number(row.total), 0) + args.amount > invoice.total)
+      throw new InvoiceError('OverCredited')
+    const line = { description: 'Credit for ' + invoice.number, quantity: 1, unitPrice: args.amount, lineTotal: args.amount }
+    return persist(req, o, o.creditNoteSeries, { kind: 'credit-note', order: invoice.order, orderReference: invoice.orderReference,
+      creditedInvoice: invoice.id, creditedNumber: invoice.number, refund, seller: party(invoice.seller), buyer: party(invoice.buyer),
+      currency: invoice.currency, decimals: invoice.decimals, ...split(args.amount, invoice.taxRate ?? 0),
+      lines: [line], notes: args.notes, footer: o.footer })
   })
 }

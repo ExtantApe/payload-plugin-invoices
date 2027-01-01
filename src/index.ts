@@ -1,7 +1,7 @@
 import type { CollectionConfig, Config, Field } from 'payload'
 import { addressKeys, defaults, InvoiceError, type InvoicesPluginOptions } from './types.js'
 export * from './types.js'
-export { issueInvoice } from './issue.js'
+export { issueInvoice, issueCreditNote } from './issue.js'
 
 const deny = () => false
 const immutable = (): never => { throw new InvoiceError('InvoiceImmutable') }

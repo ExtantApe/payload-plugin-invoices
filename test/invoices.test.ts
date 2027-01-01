@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { buildConfig, createLocalReq, getPayload, type CollectionConfig, type Config, type Field, type Payload } from 'payload'
 import { mongooseAdapter } from '@payloadcms/db-mongodb'
 import { MongoMemoryReplSet } from 'mongodb-memory-server'
-import { addressKeys, InvoiceError, invoicesPlugin, issueInvoice, refusalCodes } from '../src/index.js'
+import { addressKeys, InvoiceError, invoicesPlugin, issueCreditNote, issueInvoice, refusalCodes } from '../src/index.js'
 
 const named = (slug: string, fields: Field[] = []): CollectionConfig => ({ slug, fields })
 const currenciesConfig = { defaultCurrency: 'EUR', supportedCurrencies: [
@@ -66,6 +66,18 @@ describe('issuing against a Mongo replica set', () => {
   const invoice = async () => issueInvoice(payload, { order: (await purchase()).id })
   const missing = '000000000000000000000001'
 
+  it('denies ordinary reads and creates by default and stores a text refund without a refunds collection', async () => {
+    const config = { invoicesSlug: 'invoices', countersSlug: 'invoice-counters', refundsSlug: '', taxRate: 0 }
+    const bill = await issueInvoice(payload, { order: (await purchase()).id, config })
+    const req = await createLocalReq({}, payload)
+    req.user = { ...account, collection: 'accounts' } as NonNullable<typeof req.user>
+    await expect(payload.findByID({ collection: 'invoices', id: bill.id, req, overrideAccess: false })).rejects.toThrow()
+    await expect(payload.create({ collection: 'invoices', req, overrideAccess: false,
+      data: { ...bill, number: 'MANUAL' } })).rejects.toThrow()
+    const cn = await issueCreditNote(payload, { invoice: bill.id, amount: 10, config, refund: 123 })
+    expect(cn).toMatchObject({ refund: '123', net: 10, tax: 0 })
+  })
+
   it('copies catalog, transaction and customer data and balances whole minor units', async () => {
     const product = await payload.create({ collection: 'catalog', data: { title: 'Cup', priceInEUR: 30 } })
     const variant = await payload.create({ collection: 'sizes', data: { sku: 'L', priceInEUR: 40 } })
@@ -90,6 +102,12 @@ describe('issuing against a Mongo replica set', () => {
       seller: party, buyer: party, lines: [{ description: 'Bowl', quantity: 2, unitPrice: 51 }] })
     expect(bill).toMatchObject({ currency, decimals: 2, buyer: party, seller: party, net: 84, tax: 17 })
     expect(bill.lines[1]).toMatchObject({ description: 'Adjustment', lineTotal: -1 })
+  })
+
+  it.each([['jpy', 0], ['KWD', 3]] as const)('snapshots %s precision for credits', async (currency, decimals) => {
+    const bill = await issueInvoice(payload, { order: (await purchase({ currency })).id })
+    const credit = await issueCreditNote(payload, { invoice: bill.id, amount: 15, config: { currencies: [] } })
+    for (const doc of [bill, credit]) expect(doc).toMatchObject({ currency: currency.toUpperCase(), decimals })
   })
 
   it('uses the supplied precision', async () => {
@@ -124,6 +142,7 @@ describe('issuing against a Mongo replica set', () => {
       [() => issueInvoice(payload, { order: id, seller: {} }), 'NoSeller'],
       [async () => issueInvoice(payload, { order: (await purchase({ amount: 1.1 })).id }), 'InvalidAmount'],
       [() => issueInvoice(payload, { order: id, lines: [{ description: 'x', quantity: 1, unitPrice: 0.1 }] }), 'TotalMismatch'],
+      [() => issueCreditNote(payload, { invoice: missing, amount: 1 }), 'InvoiceNotFound'],
     ] as const) {
       await expect(promise()).rejects.toMatchObject({ code, status: 400, isPublic: true })
       expect(refusalCodes).toContain(code)
@@ -206,5 +225,38 @@ describe('issuing against a Mongo replica set', () => {
     }
     await expect(payload.create({ collection: 'bills', data: {}, overrideAccess: false })).rejects.toThrow()
     await expect(payload.findByID({ collection: 'bills', id: bill.id, overrideAccess: false })).rejects.toThrow()
+  })
+
+  it('credits snapshots, rejects invalid amounts and enforces one credit per refund', async () => {
+    const bill = await invoice()
+    const refund = (await payload.create({ collection: 'returns', data: {} })).id
+    const args = { invoice: bill.id, amount: 30, refund, notes: 'Returned' }
+    for (const amount of [0,-1,0.5]) await expect(issueCreditNote(payload, { ...args, amount })).rejects.toMatchObject({ code: 'InvalidAmount' })
+    const cn = await issueCreditNote(payload, args)
+    expect(cn).toMatchObject({ series: 'CN', kind: 'credit-note', creditedNumber: bill.number, creditedInvoice: bill.id,
+      refund, notes: 'Returned', total: 30, net: 25, tax: 5, seller: bill.seller, buyer: bill.buyer, currency: bill.currency })
+    await expect(issueCreditNote(payload, args)).rejects.toMatchObject({ code: 'AlreadyIssued' })
+    await expect(issueCreditNote(payload, { ...args, allowDuplicate: true })).resolves.toMatchObject({ total: 30 })
+    await expect(issueCreditNote(payload, { ...args, invoice: cn.id })).rejects.toMatchObject({ code: 'InvoiceNotFound' })
+  })
+
+  it('enforces the credit ceiling across concurrent series', async () => {
+    const bill = await invoice()
+    const results = await Promise.allSettled(['C1','C2'].map(creditNoteSeries => issueCreditNote(payload, {
+      invoice: bill.id, amount: 70, config: { creditNoteSeries },
+    })))
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1)
+    expect(results.find(r => r.status === 'rejected')).toMatchObject({ reason: { code: 'OverCredited' } })
+    await expect(issueCreditNote(payload, { invoice: bill.id, amount: 50 })).resolves.toMatchObject({ total: 50 })
+  })
+
+  it('serializes a shared refund even when two different invoices are credited', async () => {
+    const first = await invoice()
+    const second = await invoice()
+    const refund = (await payload.create({ collection: 'returns', data: {} })).id
+    const results = await Promise.allSettled([first, second].map(bill =>
+      issueCreditNote(payload, { invoice: bill.id, refund, amount: 5 })))
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1)
+    expect(results.find(r => r.status === 'rejected')).toMatchObject({ reason: { code: 'AlreadyIssued' } })
   })
 })
