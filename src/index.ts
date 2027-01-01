@@ -1,6 +1,7 @@
 import type { CollectionConfig, Config, Field } from 'payload'
 import { addressKeys, defaults, InvoiceError, type InvoicesPluginOptions } from './types.js'
 export * from './types.js'
+export { issueInvoice } from './issue.js'
 
 const deny = () => false
 const immutable = (): never => { throw new InvoiceError('InvoiceImmutable') }
@@ -43,6 +44,7 @@ export function invoicesPlugin(options: InvoicesPluginOptions = {}) {
       fields: [{ name: 'key', type: 'text', required: true, unique: true, index: true },
         text('series',true), number('year',true), number('next',true)],
     }
-    return { ...config, collections: [...collections, invoices, counters] }
+    return { ...config, collections: [...collections, invoices, counters],
+      custom: { ...config.custom, extantapeInvoices: options } }
   }
 }
